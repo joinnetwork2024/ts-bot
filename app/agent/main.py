@@ -21,9 +21,11 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 # Tools wired through the AgentCore Gateway / MCP land here.
-# Nothing is registered yet: the template's add_numbers demo tool was
-# removed in review round 1 (2026-12-09).
-tools = []
+# get_gateway_tools() returns [] when TSBOT_GATEWAY_MCP_URL is unset, so the
+# agent still runs with no tools until the Gateway is deployed. See gateway.py.
+from gateway import get_gateway_tools
+
+tools = get_gateway_tools()
 
 def _make_conversation_manager():
     return NullConversationManager()
