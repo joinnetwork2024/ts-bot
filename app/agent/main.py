@@ -16,16 +16,22 @@ DEFAULT_SYSTEM_PROMPT = (
     "Ask for the specific resource, region, and time window before diagnosing. "
     "Ground every conclusion in tool output or retrieved documentation; "
     "never invent configuration, IDs, or log entries. "
+    "Use search_troubleshooting_kb to look up past incident records and "
+    "runbooks before diagnosing; if it returns nothing, say so and "
+    "diagnose from tool output only. "
     "If the evidence is missing or inconclusive, say so and name the exact check that would settle it. "
     "Answer concisely: symptom, most likely cause, the check to run, and the fix."
 )
 
-# Tools wired through the AgentCore Gateway / MCP land here.
-# get_gateway_tools() returns [] when TSBOT_GATEWAY_MCP_URL is unset, so the
-# agent still runs with no tools until the Gateway is deployed. See gateway.py.
+# Tools: the KB retrieval tool is always on (direct Bedrock Retrieve, no
+# Lambda/Gateway needed); Gateway / MCP tools join it when the Gateway is
+# deployed. get_gateway_tools() returns [] when TSBOT_GATEWAY_MCP_URL is
+# unset, so the agent still runs until the Gateway is deployed. See
+# kb.py and gateway.py.
 from gateway import get_gateway_tools
+from kb import get_kb_tools
 
-tools = get_gateway_tools()
+tools = get_kb_tools() + get_gateway_tools()
 
 def _make_conversation_manager():
     return NullConversationManager()

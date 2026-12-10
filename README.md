@@ -14,9 +14,14 @@ Model: Claude Haiku 4.5 (`global.anthropic.claude-haiku-4-5-20251001-v1:0`,
 lab default — cheapest Anthropic tier, still strong on agentic tool use).
 Override with `TSBOT_MODEL_ID`, e.g. `global.anthropic.claude-sonnet-5-5`.
 
-What is NOT built yet: the Athena log tool, Knowledge Base, Guardrail.
-The first Lambda tool (network-info) is written and tested; the Gateway /
-MCP wiring exists but is unverified — see below.
+What is NOT built yet: the Athena log tool, Guardrail. The first Lambda
+tool (network-info) is written and tested; the Gateway / MCP wiring exists
+but is unverified — see below. The Knowledge Base retrieval tool is built
+(direct Bedrock Retrieve, no Lambda/Gateway needed) and the KB exists
+(`W9UCLBBPKQ`), but the KB has no data source synced yet, so retrieval
+returns nothing until the corpus is ingested. AgentCore Memory is declared
+in `agentcore.json` but the Memory resource only exists after
+`agentcore deploy`.
 
 ## Architecture — routes, not permissions
 
@@ -24,9 +29,11 @@ MCP wiring exists but is unverified — see below.
 user ──HTTPS──▶ AgentCore Runtime (Strands agent, main.py)
                     │  model: Bedrock global.anthropic.claude-haiku-4-5-20251001-v1:0 (lab default)
                     ├─▶ AgentCore Memory (semantic facts + episodic sessions)
+                    ├─▶ Knowledge Base W9UCLBBPKQ (direct Retrieve tool,
+                    │      Titan Text Embeddings V2 — corpus not yet ingested)
                     ├─▶ Gateway / MCP ──▶ Lambdas: network-info (built, tested);
                     │                      Athena Flow Logs (next)
-                    └─▶ Knowledge Base on S3 Vectors (planned: runbooks, AWS docs)
+                    └─▶ (planned) Guardrail
 ```
 
 Rules: shell is the only file tool; the corpus sits behind the Knowledge
@@ -38,7 +45,10 @@ index, not the source of truth (the S3 documents are).
 - `app/agent/main.py` — entrypoint: validates the payload, builds the agent per session, streams events
 - `app/agent/parse.py` — payload parsing + trailing-toolUse stripping
 - `app/agent/model/load.py` — Bedrock model client (Haiku 4.5 lab default, `TSBOT_MODEL_ID` override)
+- `app/agent/kb.py` — Knowledge Base retrieval tool
+  (`search_troubleshooting_kb`, direct Bedrock Retrieve, KB `W9UCLBBPKQ`)
 - `app/agent/gateway.py` — Gateway / MCP wiring (returns [] when `TSBOT_GATEWAY_MCP_URL` is unset)
+- `tests/test_kb.py` — KB retrieval tests (15 tests, fake client, no boto3)
 - `app/agent/memory/session.py` — AgentCore Memory session manager
 - `app/agent/pyproject.toml` / `uv.lock` — dependencies (Strands, bedrock-agentcore)
 - `agentcore/agentcore.json` — Runtime + Memory definition (CDK-managed)
@@ -63,6 +73,26 @@ If the Lambda cannot access something, paste the exact error: the handler
 returns `{"ok": false, "error": {"code": "aws_error", ...}}` — do not
 diagnose it as IAM / VPC / data without the error text.
 
+## Knowledge Base — retrieval without Lambda or Gateway
+
+- KB id `W9UCLBBPKQ`, created 2026-12-10. Embedding model Titan Text
+  Embeddings V2 (confirm on the KB details page); the KB creates its own
+  1024-dim index. The 768-dim nomic `troubleshoot-index` Terraform draft
+  is NOT used for this KB — Bedrock KB cannot use nomic-embed-text.
+- The agent queries it directly: `search_troubleshooting_kb` in
+  `app/agent/kb.py` calls Bedrock `Retrieve` (read-only, top 5 by default)
+  and returns the chunks with source + score. No Lambda deploy and no
+  Gateway are needed for this path, which matters while Lambda is
+  restricted (AWS security case, Dec 2026).
+- The runtime's IAM role needs `bedrock:Retrieve` on this KB. If the
+  agent reports it cannot query the KB, check that permission first.
+- Overrides: `TSBOT_KB_ID` (default `W9UCLBBPKQ`), `TSBOT_KB_REGION`
+  (default `AWS_REGION`, else `us-east-1`).
+- The KB is EMPTY until a data source is attached and synced. Retrieval
+  returning "no matching records" before the corpus is ingested is correct
+  behaviour, not a bug. Corpus: troubleshooting records, runbooks, AWS
+  docs — batch 1 drafts are next.
+
 ## Local dev / deploy / invoke
 
 ```bash
@@ -71,6 +101,12 @@ agentcore deploy     # deploys the Runtime + Memory via CDK
 agentcore invoke --runtime agent --payload '{"prompt":"Hello!"}'
 ```
 
+`agentcore deploy` is also the step that creates the AgentCore Memory
+resource — until then the console Memory page shows no ts-bot memory and
+the agent runs without memory (`MEMORY_AGENTMEMORY_ID` unset). After
+deploy, check the console Memory page and that the runtime has the env
+var set.
+
 Payload: `{"prompt": "..."}` or `{"messages": [...]}` plus optional
 `actorId`. The session id comes from the
 `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` header; without it, each
@@ -78,6 +114,16 @@ invocation gets a fresh session (no shared default session).
 
 ## Review log
 
+- Round 2 batch 2 (2026-12-10): Knowledge Base linked — direct Retrieve
+  tool `search_troubleshooting_kb` in `app/agent/kb.py` (KB `W9UCLBBPKQ`,
+  Titan Text Embeddings V2, top 5, env overrides `TSBOT_KB_ID` /
+  `TSBOT_KB_REGION`), wired into `main.py` alongside the Gateway tools;
+  15 KB tests passing (fake client, no boto3); total suite 30 tests +
+  14 Lambda tests green. Unverified: the tool has never run against the
+  real KB (no boto3 on the dev VM) — verify with `agentcore dev` after
+  deploy; the runtime role needs `bedrock:Retrieve` on the KB. The KB is
+  empty until the corpus data source is attached and synced. Next: corpus
+  batch 1, then Athena Flow Logs Lambda tool.
 - Round 2 batch 1 (2026-12-10): model switched to Claude Haiku 4.5
   (`global.anthropic.claude-haiku-4-5-20251001-v1:0`, lab default — cheapest
   Anthropic tier) with a `TSBOT_MODEL_ID` env override; network-info Lambda
