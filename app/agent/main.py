@@ -1,24 +1,29 @@
+import uuid
 from functools import lru_cache
 
-from strands import Agent, tool
+from strands import Agent
 from strands.agent.conversation_manager.null_conversation_manager import NullConversationManager
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from model.load import load_model
 from parse import parse_payload
 from memory.session import get_memory_session_manager
 
-DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant. Use tools when appropriate."
+DEFAULT_SYSTEM_PROMPT = (
+    "You are ts-bot, an AWS network troubleshooting assistant. "
+    "You help engineers diagnose connectivity and network problems in AWS: "
+    "VPC routing, Transit Gateway, Direct Connect, EKS networking, DNS, "
+    "security groups and NACLs, and VPC Flow Logs. "
+    "Ask for the specific resource, region, and time window before diagnosing. "
+    "Ground every conclusion in tool output or retrieved documentation; "
+    "never invent configuration, IDs, or log entries. "
+    "If the evidence is missing or inconclusive, say so and name the exact check that would settle it. "
+    "Answer concisely: symptom, most likely cause, the check to run, and the fix."
+)
 
-# Define a collection of tools used by the model
+# Tools wired through the AgentCore Gateway / MCP land here.
+# Nothing is registered yet: the template's add_numbers demo tool was
+# removed in review round 1 (2026-12-09).
 tools = []
-
-# Define a simple function tool
-@tool
-def add_numbers(a: int, b: int) -> int:
-    """Return the sum of two numbers"""
-    return a + b
-
-tools.append(add_numbers)
 
 def _make_conversation_manager():
     return NullConversationManager()
@@ -44,8 +49,23 @@ def create_app():
     async def invoke(payload, context):
         log.info("Invoking Agent.....")
 
-        session_id = getattr(context, "session_id", None) or "default-session"
-        prompt, actor_id = parse_payload(payload)
+        try:
+            prompt, actor_id = parse_payload(payload)
+        except ValueError as exc:
+            # Fail fast at the boundary: never send an empty or malformed
+            # prompt to the model, and never leak a stack trace to the caller.
+            # NOTE: this surfaces as an error chunk in the stream, not a
+            # verified HTTP 400 — the SDK's HTTP mapping is untested.
+            log.warning(f"Rejected invalid payload: {exc}")
+            yield {"error": {"code": "invalid_payload", "message": str(exc)}}
+            return
+
+        session_id = getattr(context, "session_id", None)
+        if not session_id:
+            # No session header: mint a fresh id. Sharing one default
+            # session would mix different callers' memory namespaces.
+            session_id = uuid.uuid4().hex
+            log.info(f"No session header, minted session_id={session_id}")
 
         log.info(f"Invoking with session_id={session_id} and actor_id={actor_id}")
         agent = _get_agent(session_id, actor_id)

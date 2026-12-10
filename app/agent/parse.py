@@ -34,8 +34,15 @@ def parse_payload(payload: dict):
     if not actor_id:
         actor_id = "default"
     if "messages" in payload:
-        return _strip_trailing_tool_use(payload["messages"]), actor_id
+        messages = _strip_trailing_tool_use(payload["messages"])
+        if not messages:
+            raise ValueError("messages must not be empty")
+        if not all(m.get("content") for m in messages):
+            raise ValueError("each message must have at least one content block")
+        return messages, actor_id
     prompt = payload.get("prompt", "")
     if not isinstance(prompt, str):
         raise ValueError("prompt must be a string")
+    if not prompt.strip():
+        raise ValueError("prompt must be a non-empty string")
     return prompt, actor_id
