@@ -7,10 +7,12 @@ restricted (AWS security case, Dec 2026) — a Gateway Lambda tool for the
 same KB can replace it later, and the agent code will not need to change
 for that; only the tool source changes.
 
-KB: W9UCLBBPKQ (created 10 Dec 2026; embedding model Titan Text
-Embeddings V2 per the console choice — confirm on the KB details page).
-The KB is EMPTY until a data source is attached and synced; until then
-retrieve returns zero results, which is correct behaviour, not an error.
+KB: the id comes from the TSBOT_KB_ID environment variable only — it is
+never hard-coded in this repo, so the public repo carries no KB id. The KB
+was created 10 Dec 2026 with Titan Text Embeddings V2 (confirm on the KB
+details page). The KB is EMPTY until a data source is attached and synced;
+until then retrieve returns zero results, which is correct behaviour, not
+an error.
 
 The runtime's IAM role needs bedrock:Retrieve on this KB. If the agent
 reports it cannot query the KB, that permission is the first thing to
@@ -19,13 +21,13 @@ check.
 
 import os
 
-DEFAULT_KB_ID = "W9UCLBBPKQ"
 DEFAULT_REGION = "us-east-1"
 
 
 def resolve_kb_id():
-    """KB id from TSBOT_KB_ID, else the KB created 10 Dec 2026."""
-    return os.environ.get("TSBOT_KB_ID", DEFAULT_KB_ID).strip() or DEFAULT_KB_ID
+    """KB id from TSBOT_KB_ID only. Returns None when unset — the KB id is
+    never hard-coded in this repo."""
+    return os.environ.get("TSBOT_KB_ID", "").strip() or None
 
 
 def resolve_kb_region():
@@ -42,11 +44,17 @@ def retrieve_from_kb(query, top_k=5, client=None, kb_id=None, region=None):
 
     Returns a list of dicts: {"text": str, "source": str, "score": float}.
     Empty list when nothing matches. `client` is injectable so tests can
-    pass a fake without boto3. On failure the client's own error is
-    raised; the @tool wrapper below turns it into a readable message for
-    the model instead of crashing the agent.
+    pass a fake without boto3. Raises ValueError when no KB id is
+    configured (TSBOT_KB_ID unset and no kb_id passed). On failure the
+    client's own error is raised; the @tool wrapper below turns it into a
+    readable message for the model instead of crashing the agent.
     """
     kb_id = kb_id or resolve_kb_id()
+    if not kb_id:
+        raise ValueError(
+            "TSBOT_KB_ID is not set — set it to the Bedrock Knowledge Base "
+            "id in the runtime environment."
+        )
     region = region or resolve_kb_region()
     if client is None:
         import boto3
@@ -87,9 +95,13 @@ def format_chunks(chunks):
 
 
 def get_kb_tools():
-    """Strands tools for KB retrieval. The strands import is lazy so this
-    module can be imported (and its retrieval logic tested) without the
-    agent runtime installed."""
+    """Strands tools for KB retrieval. Returns [] when TSBOT_KB_ID is not
+    set, so the agent still runs without KB retrieval — same pattern as
+    the Gateway tools. The strands import is lazy so this module can be
+    imported (and its retrieval logic tested) without the agent runtime
+    installed."""
+    if not resolve_kb_id():
+        return []
     from strands import tool
 
     @tool

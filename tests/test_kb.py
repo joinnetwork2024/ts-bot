@@ -10,7 +10,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app", "agent")
 
 from kb import format_chunks, resolve_kb_id, resolve_kb_region, retrieve_from_kb
 
-KB_ID = "W9UCLBBPKQ"
+# Test-only KB id. The real id lives in TSBOT_KB_ID, never in the repo.
+KB_ID = "TESTKB123"
 
 
 def _result(text, uri="s3://corpus-bucket/01-dx-failure.md", score=0.87):
@@ -37,6 +38,22 @@ class FakeKBClient:
 
 
 class TestRetrieveFromKb(unittest.TestCase):
+    def setUp(self):
+        self._old_kb_id = os.environ.get("TSBOT_KB_ID")
+        os.environ["TSBOT_KB_ID"] = KB_ID
+
+    def tearDown(self):
+        if self._old_kb_id is None:
+            os.environ.pop("TSBOT_KB_ID", None)
+        else:
+            os.environ["TSBOT_KB_ID"] = self._old_kb_id
+
+    def test_missing_kb_id_raises_clear_error(self):
+        os.environ.pop("TSBOT_KB_ID", None)
+        client = FakeKBClient()
+        with self.assertRaises(ValueError):
+            retrieve_from_kb("dx", client=client)
+        self.assertEqual(client.calls, [])
     def test_calls_retrieve_with_kb_id_query_and_top_k(self):
         client = FakeKBClient(results=[_result("dx failed")])
         retrieve_from_kb("Direct Connect down", client=client)
@@ -95,10 +112,10 @@ class TestRetrieveFromKb(unittest.TestCase):
 
 
 class TestResolveKbIdAndRegion(unittest.TestCase):
-    def test_default_kb_id(self):
+    def test_missing_kb_id_returns_none(self):
         old = os.environ.pop("TSBOT_KB_ID", None)
         try:
-            self.assertEqual(resolve_kb_id(), KB_ID)
+            self.assertIsNone(resolve_kb_id())
         finally:
             if old is not None:
                 os.environ["TSBOT_KB_ID"] = old

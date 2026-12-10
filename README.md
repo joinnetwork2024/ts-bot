@@ -18,7 +18,7 @@ What is NOT built yet: the Athena log tool, Guardrail. The first Lambda
 tool (network-info) is written and tested; the Gateway / MCP wiring exists
 but is unverified — see below. The Knowledge Base retrieval tool is built
 (direct Bedrock Retrieve, no Lambda/Gateway needed) and the KB exists
-(`W9UCLBBPKQ`), but the KB has no data source synced yet, so retrieval
+(created 2026-12-10; its id comes from `TSBOT_KB_ID`, never hard-coded),
 returns nothing until the corpus is ingested. AgentCore Memory is declared
 in `agentcore.json` but the Memory resource only exists after
 `agentcore deploy`.
@@ -29,7 +29,7 @@ in `agentcore.json` but the Memory resource only exists after
 user ──HTTPS──▶ AgentCore Runtime (Strands agent, main.py)
                     │  model: Bedrock global.anthropic.claude-haiku-4-5-20251001-v1:0 (lab default)
                     ├─▶ AgentCore Memory (semantic facts + episodic sessions)
-                    ├─▶ Knowledge Base W9UCLBBPKQ (direct Retrieve tool,
+                    ├─▶ Knowledge Base (direct Retrieve tool,
                     │      Titan Text Embeddings V2 — corpus not yet ingested)
                     ├─▶ Gateway / MCP ──▶ Lambdas: network-info (built, tested);
                     │                      Athena Flow Logs (next)
@@ -46,7 +46,7 @@ index, not the source of truth (the S3 documents are).
 - `app/agent/parse.py` — payload parsing + trailing-toolUse stripping
 - `app/agent/model/load.py` — Bedrock model client (Haiku 4.5 lab default, `TSBOT_MODEL_ID` override)
 - `app/agent/kb.py` — Knowledge Base retrieval tool
-  (`search_troubleshooting_kb`, direct Bedrock Retrieve, KB `W9UCLBBPKQ`)
+  (`search_troubleshooting_kb`, direct Bedrock Retrieve)
 - `app/agent/gateway.py` — Gateway / MCP wiring (returns [] when `TSBOT_GATEWAY_MCP_URL` is unset)
 - `tests/test_kb.py` — KB retrieval tests (15 tests, fake client, no boto3)
 - `app/agent/memory/session.py` — AgentCore Memory session manager
@@ -75,7 +75,8 @@ diagnose it as IAM / VPC / data without the error text.
 
 ## Knowledge Base — retrieval without Lambda or Gateway
 
-- KB id `W9UCLBBPKQ`, created 2026-12-10. Embedding model Titan Text
+- KB created 2026-12-10; its id comes from `TSBOT_KB_ID` (required, never
+  hard-coded in this repo). Embedding model Titan Text
   Embeddings V2 (confirm on the KB details page); the KB creates its own
   1024-dim index. The 768-dim nomic `troubleshoot-index` Terraform draft
   is NOT used for this KB — Bedrock KB cannot use nomic-embed-text.
@@ -86,8 +87,10 @@ diagnose it as IAM / VPC / data without the error text.
   restricted (AWS security case, Dec 2026).
 - The runtime's IAM role needs `bedrock:Retrieve` on this KB. If the
   agent reports it cannot query the KB, check that permission first.
-- Overrides: `TSBOT_KB_ID` (default `W9UCLBBPKQ`), `TSBOT_KB_REGION`
-  (default `AWS_REGION`, else `us-east-1`).
+- `TSBOT_KB_ID` is required — set it in the runtime environment (AgentCore
+  console → the runtime → environment variables; for local `agentcore dev`,
+  `TSBOT_KB_ID=<id> agentcore dev`). Without it the agent runs with no KB
+  tool. `TSBOT_KB_REGION` (default `AWS_REGION`, else `us-east-1`).
 - The KB is EMPTY until a data source is attached and synced. Retrieval
   returning "no matching records" before the corpus is ingested is correct
   behaviour, not a bug. Corpus: troubleshooting records, runbooks, AWS
@@ -115,7 +118,8 @@ invocation gets a fresh session (no shared default session).
 ## Review log
 
 - Round 2 batch 2 (2026-12-10): Knowledge Base linked — direct Retrieve
-  tool `search_troubleshooting_kb` in `app/agent/kb.py` (KB `W9UCLBBPKQ`,
+  tool `search_troubleshooting_kb` in `app/agent/kb.py` (KB id via
+  `TSBOT_KB_ID`, never hard-coded,
   Titan Text Embeddings V2, top 5, env overrides `TSBOT_KB_ID` /
   `TSBOT_KB_REGION`), wired into `main.py` alongside the Gateway tools;
   15 KB tests passing (fake client, no boto3); total suite 30 tests +
