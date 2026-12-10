@@ -20,3 +20,10 @@ agentcore/.cache/
 
 # CDK
 agentcore/cdk/cdk.out/
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment variables
+.env
