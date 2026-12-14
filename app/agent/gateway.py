@@ -26,6 +26,40 @@ import os
 _CLIENTS = {}
 
 
+def _sigv4_auth(url):
+    """SigV4 signing for the Gateway's AWS_IAM authorizer.
+
+    The Gateway rejects unsigned MCP requests; without signing the
+    connection fails at agent startup and the runtime process exits
+    (observed 2026-12-14, runtime UPDATE_FAILED). Credentials come from
+    the runtime IAM role via the default boto3 chain; the role needs
+    bedrock-agentcore:InvokeGateway on the gateway.
+    """
+    import httpx
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    import boto3
+
+    session = boto3.Session()
+    credentials = session.get_credentials()
+    region = session.region_name or os.environ.get("AWS_REGION", "us-east-1")
+
+    class _Auth(httpx.Auth):
+        def auth_flow(self, request):
+            aws_request = AWSRequest(
+                method=request.method,
+                url=str(request.url),
+                data=request.content,
+                headers=dict(request.headers),
+            )
+            SigV4Auth(credentials, "bedrock-agentcore", region).add_auth(aws_request)
+            for key, value in aws_request.headers.items():
+                request.headers[key] = value
+            yield request
+
+    return _Auth()
+
+
 def get_gateway_tools():
     """Tools from the AgentCore Gateway, or [] when no Gateway is configured."""
     url = os.environ.get("TSBOT_GATEWAY_MCP_URL", "").strip()
@@ -39,7 +73,7 @@ def get_gateway_tools():
     from mcp.client.streamable_http import streamablehttp_client
     from strands.tools.mcp import MCPClient
 
-    client = MCPClient(lambda: streamablehttp_client(url))
+    client = MCPClient(lambda: streamablehttp_client(url, auth=_sigv4_auth(url)))
     client.__enter__()
     tools = client.list_tools_sync()
     _CLIENTS[url] = {"client": client, "tools": tools}
